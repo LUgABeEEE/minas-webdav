@@ -27,13 +27,28 @@ def run(argv: list[str] | None = None) -> int:
     cfg = _mconf.apply_env()
     host, port = os.environ["MINAS_IP"], int(os.environ["MINAS_PORT"])
     user, password = os.environ.get("MINAS_USER", ""), os.environ.get("MINAS_PASS", "")
+    cn = cfg.get("cn") or os.environ.get("MINAS_CN", "")
+    # Credentials normally come from the device (mTLS -> get_pool_info), exactly
+    # like the CLI. Requiring a credentials.env here made `probe` — the one
+    # command whose whole job is self-checking — the only command that could not
+    # run on a correctly configured machine.
     if not user or not password:
-        print("missing credentials (MINAS_USER/MINAS_PASS)", file=sys.stderr)
-        return 3
+        from .client import MinasWebDAV
+
+        try:
+            device = MinasWebDAV(host, port)
+            device.discover()
+        except Exception as e:
+            print(f"credential discovery failed ({type(e).__name__}: {e})", file=sys.stderr)
+            return 3
+        user, password = device.username, device.password
+        cn = cn or device.server_cn
+        os.environ["MINAS_USER"] = user
+        os.environ["MINAS_PASS"] = password
+        os.environ["MINAS_CN"] = cn
     # Host/SNI must be the device CN. This used to require an explicit MINAS_CN
     # and then crash with "server_hostname cannot be an empty string"; probe the
     # server certificate exactly like the main CLI does.
-    cn = cfg.get("cn") or os.environ.get("MINAS_CN", "")
     if not cn:
         try:
             cn = resolve_server_cn(host, port)

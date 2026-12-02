@@ -202,5 +202,22 @@ class TestProxyUpstream(unittest.TestCase):
         self.assertEqual(conn.sock, "wrapped")
 
 
+class TestProbeDiscovery(unittest.TestCase):
+    def test_probe_asks_the_device_when_no_credentials_are_configured(self):
+        """`probe` is the self-check command, so it must not need credentials.env."""
+        from minas_webdav import probe
+
+        device = mock.Mock()
+        device.username, device.password, device.server_cn = "u", "p", "nas.1.abc.0"
+        with mock.patch.dict(os.environ, {"MINAS_USER": "", "MINAS_PASS": ""}, clear=False), \
+                mock.patch("minas_webdav.client.MinasWebDAV", return_value=device), \
+                mock.patch("minas_webdav.cli.find_certs", return_value=None):
+            rc = probe.run([])
+            # Asserted inside the patch: patch.dict restores the env on exit.
+            self.assertEqual(os.environ.get("MINAS_USER"), "u")
+        device.discover.assert_called_once()
+        self.assertEqual(rc, 3)  # stops at "no client certs", never touches the network
+
+
 if __name__ == "__main__":
     unittest.main()

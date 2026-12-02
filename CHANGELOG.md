@@ -75,6 +75,9 @@ so `df`/`ls` failed outright on a current Windows host.
   the device (the normal case here) every request became 451 and surfaced as a
   502 that read like a network problem. It now runs the same mTLS discovery as
   the CLI at startup.
+- **`probe` refused to run without `credentials.env`.** It is the self-check
+  command, yet it was the one command that insisted on local credentials instead
+  of using the device's mTLS handout; it now discovers them like the CLI does.
 - **The proxy's TLS connection used the IP as SNI.** With verification on, that
   is an immediate *"IP address mismatch"*; the certificate only carries the
   device CN. The upstream connection now wraps with the CN (and a unit test pins
