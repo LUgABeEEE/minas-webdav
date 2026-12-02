@@ -17,6 +17,7 @@
 <!-- command-table:start -->
 | 命令 | 作用 | 主要参数 |
 |---|---|---|
+| `anchor` | 查看/重新钉住设备证书锚点（证书轮换后必跑，`--repin` 现场重钉） | `--json` `--repin` |
 | `cat` | 把远端文件打印到 stdout | — |
 | `cp` | 复制（`-f` 覆盖） | `--force` |
 | `df` | 存储池容量（走 mTLS 的 LuCI API，需要客户端证书） | `--json` |
@@ -32,7 +33,7 @@
 | `tree` | 打印目录树（`--max-depth`，默认 2） | `--max-depth` |
 <!-- command-table:end -->
 
-退出码：`0` 成功、`1` 用法/一般错误、`2` 路径不存在、`3` 认证或网络错误。
+退出码：`0` 成功、`1` 用法/一般错误、`2` 路径不存在、`3` 认证、网络或证书校验错误。
 所有列出/统计类子命令都支持 `--json`，输出可直接喂给 agent。
 
 ## 安装
@@ -47,13 +48,13 @@ pip install "minas-webdav[mcp]"      # 需要 MCP server 时加 extra
 
 ## 前置条件
 
-配套环境、设备版本与兼容性说明见 **[docs/ENVIRONMENT.md](docs/ENVIRONMENT.md)**（Windows 11 与 Linux 均实测；Python 3.10+ / 小米智能存储官方客户端 1.0.8.170 / `mcp` 2.x；NAS 服务面：nginx/1.24.0 + DAV:1,2）。
+配套环境、设备版本与兼容性说明见 **[docs/ENVIRONMENT.md](docs/ENVIRONMENT.md)**（Windows 11 与 Linux 均实测；Python 3.10+ / 小米智能存储官方客户端 **1.0.10.237** / `mcp` 2.x；NAS 服务面：nginx/1.24.0 + DAV:1,2）。
 
-1. NAS 与本机同一局域网（默认 `192.168.1.100:5000`）
+1. NAS 与本机同一局域网（默认 `192.168.1.103:5000`）
 2. 官方客户端已登录过，拿到 mTLS 证书三件套（`*_cert.pem` / `*_private_key.pem` / `ca_chain.pem`，**必须同目录**）
-   —— 证书**约 21 天过期**，而且**不能手动刷新**：只有官方客户端会在证书到期后自动换发新的三件套，无法提前触发；
-   Linux 侧只需要在换发后把新证书取回来装好，见 [docs/CERT-REFRESH.md](docs/CERT-REFRESH.md)
-3. 凭据文件在**仓库外**
+   —— 设备证书**约 18 天轮换一次**，而且**不能手动刷新**：只有官方客户端会换发新的三件套；
+   换发后本机的**信任锚点**要重钉一次（`python scripts/repin-anchor.py`，见下）
+3. 凭据一般不用手工准备（设备经 mTLS 下发）；需要固定账密时才放 `credentials.env`，且在**仓库外**
 
 证书目录与凭据文件的默认位置**按平台自动选择**（可用 `MINAS_CERT_HOME` / `MINAS_CRED_FILE` 覆盖）：
 
@@ -72,30 +73,62 @@ MINAS_PASS=...
 4. 非机密配置：复制 `minas_webdav/minas_config.example.json` 为
    `minas_webdav/minas_config.json`（已 gitignore），填入真实 `host` / `cn`
 
+### 信任锚点（证书轮换必读）
+
+设备只发自己的**叶子证书**，客户端给的 `ca_chain.pem` 在 OpenSSL 3 上验不过
+（*"Basic Constraints of CA cert not marked critical"*）。所以本项目把设备叶子证书
+**钉成锚点**，默认校验是**开**的：
+
+```bash
+python scripts/repin-anchor.py          # 首次 / 客户端换发证书后：重钉
+python -m minas_webdav anchor           # 看状态（--json 给 agent，--repin 现场重钉）
+```
+
+- 锚点文件：`<证书目录>/server-anchor.pem`（0600）
+- 缺锚点时不会静默降级：连接会以证书错误失败，并用 `MINAS_TLS_INSECURE=1` 作为显式诊断开关
+- 单证书锚点需要 `X509_V_FLAG_PARTIAL_CHAIN`（`client_ctx()` 已处理）；主机名校验保持开启
+- **换发后自动恢复**：一次连接因证书校验失败时，客户端会重钉一次并重试一次
+  （`MINAS_NO_AUTO_REPIN=1` 可关掉这个行为）
+- 设备名来自**本地客户端证书**（`nas.<uid>.<hash>.<非0>` → 服务端 `<...>.0`），
+  不从对端自报的证书取身份；`scripts/run-minas.py` 与 proxy 在锚点缺失或 ≤3 天到期时先重钉
+
 ## 快速开始
+
+推荐用仓库自带的包装脚本：它会先确认信任锚点是最新的，再把参数原样交给 CLI。
+直接 `python -m minas_webdav` 也能用，只是证书轮换后要自己先 `repin-anchor`。
 
 ```bash
 # 列目录（JSON 输出适合 agent）
-python -m minas_webdav ls /pool0/data --json
+python scripts/run-minas.py ls /pool0/data --json
 
 # 存储池容量
-python -m minas_webdav df
+python scripts/run-minas.py df
 
 # 上传 / 下载（中文路径直接写）
-python -m minas_webdav put ./local.txt "/pool0/data/agent操作区/a.txt"
-python -m minas_webdav get "/pool0/data/agent操作区/a.txt" ./back.txt
+python scripts/run-minas.py put ./local.txt "/pool0/data/agent操作区/a.txt"
+python scripts/run-minas.py get "/pool0/data/agent操作区/a.txt" ./back.txt
 
 # 整理
-python -m minas_webdav mkdir /pool0/data/work
-python -m minas_webdav mv /pool0/data/a.txt /pool0/data/work/a.txt
-python -m minas_webdav cp /pool0/data/a.txt /pool0/data/a-copy.txt
-python -m minas_webdav rm /pool0/data/work -r      # 递删前务必确认！
+python scripts/run-minas.py mkdir /pool0/data/work
+python scripts/run-minas.py mv /pool0/data/a.txt /pool0/data/work/a.txt
+python scripts/run-minas.py cp /pool0/data/a.txt /pool0/data/a-copy.txt
+python scripts/run-minas.py rm /pool0/data/work -r      # 递删前务必确认！
+
+# 证书锚点（客户端换发证书后）
+python scripts/run-minas.py anchor --repin
 
 # 能力探测（写测试用唯一路径，自动清理）
-python -m minas_webdav probe
+python scripts/run-minas.py probe
 
 # 本地代理（供挂 N 盘 / Explorer 使用）
-python -m minas_webdav proxy
+python scripts/run-minas.py proxy
+```
+
+也可以直接用模块（脚本内部就是这条路径）：
+
+```bash
+python -m minas_webdav ls /pool0/data --json
+python -m minas_webdav anchor
 ```
 
 也可 `pip install -e .` 后直接用 `minas-webdav` / `minas-webdav-proxy` / `minas-webdav-probe` 命令。
@@ -218,13 +251,24 @@ tests/         # 离线单测：paths / safe_put / commands / mcp / 文档副本
 
 **已内置规避**：`cli.safe_put()` 从不直接 PUT 到已存在的名字——先 PUT 到同目录的
 临时名（`.minas-uploading` 后缀，全新创建），再 `MOVE` 覆盖到目标名；MOVE 不可用时
-退回 `DELETE` + `PUT`。写完**回读核对**：长度必须一致（长度不符正是这个 bug 的形状），
-默认再用 sha256 核一遍。核对不过就返回失败，绝不静默成功。CLI 的 `put` 与 MCP 的
+退回 `DELETE` + `PUT`。写完**核对**：长度必须一致（长度不符正是这个 bug 的形状），
+再用哈希核一遍。核对不过就返回失败，绝不静默成功。CLI 的 `put` 与 MCP 的
 `nas_put` 都已走这条路。
 
+**两步校验（0.4.0）**：
+
+1. **设备 XXH3**（默认）：`POST /cgi-bin/luci/filemgr/xxHashsum`，让设备自己算它存下的那份。
+   一次 RPC，不用把文件下载回来；`code 1110` 表示设备正在后台算，自动轮询。
+2. **回读 sha256**（兜底）：设备不答时（老固件、接口变更）才读回整份比较。
+
+失败重试也改了：`MOVE` 失败或超时属于**结果不确定**，先用「临时名还在不在」判断
+它到底做没做——临时名消失说明改名已发生，直接进入核对，不再盲目 DELETE 目标；
+只有临时名确实还在、且目标原本存在时，才做 `DELETE` + `PUT`。
+
 > 直接用别的客户端（资源管理器挂盘、`curl -T`、其他库）往设备同一路径覆盖**更短**的内容
-> 时，仍然会踩到这个问题——WebDAV 侧只有本仓库的工具做了规避。降级开关：
-> `MINAS_PUT_VERIFY=size`（省掉回读下载）或 `off`（只做长度核对的前一步，不建议）。
+> 时，仍然会踩到这个问题——WebDAV 侧只有本仓库的工具做了规避。校验强度开关：
+> `MINAS_PUT_VERIFY=xxh3`（只认设备哈希，设备不答就判失败）、`sha`（默认，设备哈希优先、
+> 回读兜底）、`size`（只核长度）、`off`。
 
 ## 安全约束
 

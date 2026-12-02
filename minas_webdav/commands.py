@@ -12,8 +12,10 @@ import sys
 from pathlib import Path
 from typing import Any
 
+from . import anchor as _anchor
 from .client import MinasWebDAV
 from .paths import enc_path, ensure_data_path, fmt_size, fnmatch_to_re, norm
+from .xxh3 import xxh3_64_hex
 
 
 def cmd_ls(client: MinasWebDAV, args: argparse.Namespace) -> int:
@@ -295,31 +297,78 @@ def _move(client: MinasWebDAV, src: str, dst: str) -> int:
     return status
 
 
+def _remote_size(client: MinasWebDAV, path: str) -> int | None:
+    """Size of a remote path, or ``None`` when it is not there / not statable."""
+    try:
+        items = client.propfind(path, depth="0", with_mtls=True)
+    except Exception:  # noqa: BLE001 — "cannot tell" is a distinct answer from "absent"
+        return None
+    if not items:
+        return None
+    size = items[0].get("size")
+    return size if isinstance(size, int) else None
+
+
 def safe_put(client: MinasWebDAV, remote: str, data: bytes, verify: str | None = None) -> dict[str, Any]:
     """把 data 安全写到 remote，返回 ok / status / size / verified / error。
 
     从不直接 PUT 到已存在的名字；写完回读核对，不符就 ok=False，绝不静默成功。
+
+    A failed or timed-out MOVE is *uncertain*, not failed: WebDAV removes the
+    source only when the rename happened, so the temp name's presence is the
+    evidence that decides between "retry" and "already done". Never substitute a
+    destructive fallback for that check — the target may hold the write already.
     """
     verify = (verify or PUT_VERIFY or "sha").lower()
     remote = norm(remote)
     tmp = remote + PUT_TMP_SUFFIX
     client.request("DELETE", tmp, with_mtls=True)  # 清掉上一次可能留下的残片
 
-    status, body = _put_bytes(client, tmp, data)
+    try:
+        status, body = _put_bytes(client, tmp, data)
+    except Exception as exc:  # noqa: BLE001 — a timeout is "unknown", not "failed"
+        landed = _remote_size(client, tmp)
+        if landed != len(data):
+            return {"ok": False, "error": f"PUT {tmp} 异常且未确认落盘: {type(exc).__name__}: {exc}"}
+        status, body = 204, b""
     if status not in (200, 201, 204):
         return {"ok": False, "status": status, "error": f"PUT {tmp} -> HTTP {status}: {body[:160]!r}"}
 
     target_existed = _exists(client, remote)
-    moved = _move(client, tmp, remote)
+
+    def move_once() -> tuple[int, str]:
+        try:
+            code = _move(client, tmp, remote)
+            return code, ""
+        except Exception as exc:  # noqa: BLE001
+            return -1, f"{type(exc).__name__}: {exc}"
+
+    moved, move_err = move_once()
     if moved not in (200, 201, 204):
-        if not target_existed:
-            return {"ok": False, "status": moved, "error": f"MOVE {tmp} -> {remote} -> HTTP {moved}"}
-        # 退回 DELETE + PUT：删掉旧的之后就是全新创建，不存在留尾巴的前提
-        client.request("DELETE", remote, with_mtls=True)
-        status2, body2 = _put_bytes(client, remote, data)
-        client.request("DELETE", tmp, with_mtls=True)
-        if status2 not in (200, 201, 204):
-            return {"ok": False, "status": status2, "error": f"PUT {remote} -> HTTP {status2}: {body2[:160]!r}"}
+        # Reconcile before touching anything: a missing temp file means the
+        # rename did happen, whatever the status or exception said.
+        tmp_size = _remote_size(client, tmp)
+        if tmp_size is None:
+            pass  # the rename happened; fall through to verification
+        else:
+            moved, move_err = move_once()  # one bounded retry: source is still there
+            if moved not in (200, 201, 204):
+                if not target_existed:
+                    return {
+                        "ok": False,
+                        "status": moved,
+                        "error": f"MOVE {tmp} -> {remote} -> HTTP {moved} {move_err}".strip(),
+                    }
+                # Only now is overwriting the target justified: the temp name is
+                # still present, so the rename definitely did not happen.
+                client.request("DELETE", remote, with_mtls=True)
+                try:
+                    status2, body2 = _put_bytes(client, remote, data)
+                except Exception as exc:  # noqa: BLE001
+                    return {"ok": False, "error": f"PUT {remote} 异常: {type(exc).__name__}: {exc}"}
+                client.request("DELETE", tmp, with_mtls=True)
+                if status2 not in (200, 201, 204):
+                    return {"ok": False, "status": status2, "error": f"PUT {remote} -> HTTP {status2}: {body2[:160]!r}"}
 
     items = client.propfind(remote, depth="0", with_mtls=True)
     got_size = items[0].get("size") if items else None
@@ -334,12 +383,43 @@ def safe_put(client: MinasWebDAV, remote: str, data: bytes, verify: str | None =
 
     if verify == "off":
         return {"ok": True, "status": 204, "size": got_size, "verified": "none"}
-    if verify == "sha":
-        _, _, back = client.request("GET", remote, with_mtls=True)
-        if _sha256(back) != _sha256(data):
-            return {"ok": False, "status": 204, "size": got_size, "error": "回读 sha256 与写入内容不一致"}
-        return {"ok": True, "status": 204, "size": got_size, "sha256": _sha256(data), "verified": "size+sha256"}
-    return {"ok": True, "status": 204, "size": got_size, "verified": "size"}
+    if verify == "size":
+        return {"ok": True, "status": 204, "size": got_size, "verified": "size"}
+
+    # Preferred: ask the device for its own XXH3-64 of the stored file. One RPC
+    # instead of downloading the whole object back; the device is the only
+    # authority on what it actually kept.
+    local_xxh3 = xxh3_64_hex(data)
+    device_hash = ""
+    getter = getattr(client, "device_xxh3", None)
+    if callable(getter):
+        try:
+            device_hash = getter(remote) or ""
+        except Exception:  # noqa: BLE001 — verification must not mask a successful write
+            device_hash = ""
+    if device_hash:
+        if device_hash != local_xxh3:
+            return {
+                "ok": False,
+                "status": 204,
+                "size": got_size,
+                "error": f"设备 xxhashsum {device_hash} 与本地 {local_xxh3} 不一致",
+            }
+        return {
+            "ok": True,
+            "status": 204,
+            "size": got_size,
+            "xxh3": local_xxh3,
+            "verified": "size+xxh3(device)",
+        }
+    if verify == "xxh3":
+        return {"ok": False, "status": 204, "size": got_size, "error": "设备未返回 xxhashsum，无法校验"}
+
+    # Fallback: the device would not answer, so read the bytes back and compare.
+    _, _, back = client.request("GET", remote, with_mtls=True)
+    if _sha256(back) != _sha256(data):
+        return {"ok": False, "status": 204, "size": got_size, "error": "回读 sha256 与写入内容不一致"}
+    return {"ok": True, "status": 204, "size": got_size, "sha256": _sha256(data), "verified": "size+sha256"}
 
 
 def cmd_mv(client: MinasWebDAV, args: argparse.Namespace) -> int:
@@ -432,3 +512,40 @@ def cmd_tree(client: MinasWebDAV, args: argparse.Namespace) -> int:
     print(root)
     rec(root, "", 0)
     return 0
+
+
+def cmd_anchor(client: MinasWebDAV, args: argparse.Namespace) -> int:
+    """Report (and optionally refresh) the pinned device certificate anchor.
+
+    This is the one command that answers "why does every request fail
+    verification": the device certificate rotates with the official client, and
+    a pinned anchor does not follow it on its own.
+    """
+    exit_code = 0
+    facts = _anchor.state()
+    if getattr(args, "repin", False):
+        result = _anchor.pin(client.ip, client.port)
+        facts = {**result, "repinned": True}
+    else:
+        facts = {**facts, "repinned": False}
+
+    if args.json:
+        printable = {k: v for k, v in facts.items() if k != "not_after"}
+        print(json.dumps(printable, ensure_ascii=False, indent=2))
+        return exit_code
+
+    if not facts.get("present"):
+        reason = facts.get("error", "no pinned anchor")
+        print(f"anchor: MISSING ({reason})")
+        print(f"  expected at {facts.get('path')}")
+        print("  fix: python scripts/repin-anchor.py   (or `minas-webdav anchor --repin`)")
+        return 3
+    state = "expired" if facts["expired"] else ("expiring" if facts["stale"] else "ok")
+    print(f"anchor: {facts['path']}")
+    print(f"  CN: {facts['cn']}")
+    print(f"  notAfter: {facts['not_after_iso']} ({facts['days_left']}d left)")
+    print(f"  state: {state}" + (" (re-pinned just now)" if facts.get("repinned") else ""))
+    if state != "ok":
+        print("  fix: python scripts/repin-anchor.py   (the official client rotates the device cert)")
+        return 3 if state == "expired" else 0
+    return exit_code

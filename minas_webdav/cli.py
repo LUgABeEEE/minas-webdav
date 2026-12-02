@@ -47,6 +47,7 @@ from .commands import (
     _move,
     _put_bytes,
     _sha256,
+    cmd_anchor,
     cmd_cat,
     cmd_cp,
     cmd_df,
@@ -91,6 +92,7 @@ __all__ = [
     "_tag_text",
     "build_parser",
     "client_ctx",
+    "cmd_anchor",
     "cmd_cat",
     "cmd_cp",
     "cmd_df",
@@ -123,7 +125,7 @@ __all__ = [
 def build_parser() -> argparse.ArgumentParser:
     p = argparse.ArgumentParser(prog="minas-webdav", description="Xiaomi Smart Storage WebDAV CLI for agents")
     p.add_argument("--version", action="version", version=f"%(prog)s {__version__}")
-    p.add_argument("--ip", default=DEFAULT_NAS_IP, help="NAS IP (default env MINAS_IP or 192.168.1.100)")
+    p.add_argument("--ip", default=DEFAULT_NAS_IP, help=f"NAS IP (default env MINAS_IP or {DEFAULT_NAS_IP})")
     p.add_argument("--port", type=int, default=DEFAULT_WEBDAV_PORT, help="WebDAV port (default 5000)")
     sub = p.add_subparsers(dest="cmd", required=True)
 
@@ -198,6 +200,11 @@ def build_parser() -> argparse.ArgumentParser:
     sp.add_argument("path", nargs="?", default=DATA_ROOT)
     sp.add_argument("--max-depth", type=int, default=2)
     sp.set_defaults(func=cmd_tree)
+
+    sp = sub.add_parser("anchor", help="pinned device certificate: state / re-pin")
+    sp.add_argument("--json", action="store_true")
+    sp.add_argument("--repin", action="store_true", help="re-fetch and pin the device certificate first")
+    sp.set_defaults(func=cmd_anchor)
 
     return p
 
