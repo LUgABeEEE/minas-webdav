@@ -18,6 +18,7 @@ import base64
 import http.client
 import os
 import re
+import socket
 import ssl
 import sys
 from http.server import BaseHTTPRequestHandler, ThreadingHTTPServer
@@ -47,6 +48,7 @@ _ctx: ssl.SSLContext | None = None
 def _init() -> None:
     global UP_HOST, UP_PORT, UP_USER, UP_PASS, LISTEN_HOST, LISTEN_PORT, UP_CN, UP_ROOT, TOKEN, _ctx
     from .cli import client_ctx, resolve_server_cn
+    from .client import MinasWebDAV
 
     cfg = _mconf.apply_env()
     UP_HOST = cfg["host"]
@@ -57,14 +59,50 @@ def _init() -> None:
     LISTEN_PORT = int(cfg.get("proxy", {}).get("listen_port", 8899))
     UP_ROOT = str(cfg.get("data_root") or os.environ.get("MINAS_DATA_ROOT") or "/pool0/data")
     UP_CN = cfg.get("cn") or os.environ.get("MINAS_CN", "")
+
+    # Credentials are normally not on disk: the device hands them out over mTLS
+    # (LuCI get_pool_info), exactly like the CLI's auto-discovery. Without this
+    # the proxy would authenticate with an empty user/password and every request
+    # would come back 451 — which the client turns into a 502 that reads like a
+    # network failure.
+    client = MinasWebDAV(UP_HOST, UP_PORT)
+    if not (UP_USER and UP_PASS):
+        try:
+            client.discover()
+            UP_USER, UP_PASS = client.username, client.password
+            os.environ.setdefault("MINAS_USER", UP_USER)
+            os.environ.setdefault("MINAS_PASS", UP_PASS)
+        except Exception as exc:  # noqa: BLE001 — keep the proxy startable and loud
+            print(f"warning: WebDAV credential discovery failed: {type(exc).__name__}: {exc}", file=sys.stderr)
     if not UP_CN:
-        # Host/SNI must be the device CN — probe the server cert like the CLI does.
-        UP_CN = resolve_server_cn(UP_HOST, UP_PORT)
+        # Host/SNI must be the device CN — derive it locally, probe as fallback.
+        UP_CN = client.server_cn or resolve_server_cn(UP_HOST, UP_PORT)
         os.environ["MINAS_CN"] = UP_CN
     TOKEN = base64.b64encode(f"{UP_USER}:{UP_PASS}".encode()).decode()
     # Present the client cert when it exists (needed by the LuCI pool API, not
     # by WebDAV itself — measured 2026-11-01).
     _ctx = client_ctx()
+
+
+class _Upstream(http.client.HTTPSConnection):
+    """HTTPS connection whose SNI/hostname check uses the device CN.
+
+    ``HTTPSConnection`` puts ``server_hostname=self.host``, and ``host`` is the
+    bare IP here. Verification is on, so that would fail with
+    *"IP address mismatch"*: the certificate only carries the device CN.
+    """
+
+    def __init__(self, host: str, port: int, cn: str, **kwargs) -> None:
+        super().__init__(host, port, **kwargs)
+        self._cn = cn
+
+    def connect(self) -> None:
+        sock = socket.create_connection((self.host, self.port), self.timeout, self.source_address)
+        try:
+            self.sock = self._context.wrap_socket(sock, server_hostname=self._cn)
+        except Exception:
+            sock.close()
+            raise
 
 
 HOP = {
@@ -291,7 +329,7 @@ class Handler(BaseHTTPRequestHandler):
             # to deal with Expect, so the header is dropped below.
             self.wfile.write(b"HTTP/1.1 100 Continue\r\n\r\n")
             self.wfile.flush()
-        conn = http.client.HTTPSConnection(UP_HOST, UP_PORT, context=_ctx, timeout=120)
+        conn = _Upstream(UP_HOST, UP_PORT, UP_CN, context=_ctx, timeout=120)
         headers_sent = False
         headers = {}
         for k, v in self.headers.items():

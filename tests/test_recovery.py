@@ -182,5 +182,25 @@ class TestUncertainWrites(unittest.TestCase):
         self.assertIn(("DELETE", self.remote), c.calls)
 
 
+class TestProxyUpstream(unittest.TestCase):
+    def test_sni_uses_the_device_cn_not_the_ip(self):
+        """``HTTPSConnection`` defaults SNI to the host — here that is an IP."""
+        from minas_webdav import proxy
+
+        conn = proxy._Upstream("192.0.2.1", 5000, "nas.1.abc.0", context=ssl.create_default_context())
+        captured: dict[str, object] = {}
+
+        class FakeContext:
+            def wrap_socket(self, sock, server_hostname=None):
+                captured["sni"] = server_hostname
+                return "wrapped"
+
+        conn._context = FakeContext()  # type: ignore[assignment]
+        with mock.patch.object(proxy.socket, "create_connection", return_value=object()):
+            conn.connect()
+        self.assertEqual(captured["sni"], "nas.1.abc.0")
+        self.assertEqual(conn.sock, "wrapped")
+
+
 if __name__ == "__main__":
     unittest.main()

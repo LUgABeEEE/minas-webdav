@@ -70,6 +70,15 @@ so `df`/`ls` failed outright on a current Windows host.
 - `df` / credential discovery failed with `WinError 10061` on a current client:
   the 443 handshake failed verification, so discovery fell through to the
   (absent) local tunnel. The anchor fix above restores it.
+- **The proxy authenticated with an empty user/password.** Upstream 0.3.x built
+  its Basic token from `MINAS_USER`/`MINAS_PASS` only; when credentials come from
+  the device (the normal case here) every request became 451 and surfaced as a
+  502 that read like a network problem. It now runs the same mTLS discovery as
+  the CLI at startup.
+- **The proxy's TLS connection used the IP as SNI.** With verification on, that
+  is an immediate *"IP address mismatch"*; the certificate only carries the
+  device CN. The upstream connection now wraps with the CN (and a unit test pins
+  it), so strict verification and drive mapping coexist.
 
 ## [0.3.7] - 2026-11-05
 
