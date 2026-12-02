@@ -14,8 +14,8 @@ from typing import Any
 
 from . import anchor as _anchor
 from .client import MinasWebDAV
-from .xxh3 import xxh3_64_hex
 from .paths import enc_path, ensure_data_path, fmt_size, fnmatch_to_re, norm
+from .xxh3 import xxh3_64_hex
 
 
 def cmd_ls(client: MinasWebDAV, args: argparse.Namespace) -> int:

@@ -68,40 +68,50 @@ class TestAnchorSelection(unittest.TestCase):
         self.assertTrue(ctx.verify_flags & getattr(ssl, "VERIFY_X509_PARTIAL_CHAIN", 0x80000))
 
     def test_no_anchor_still_requires_a_certificate(self):
-        with mock.patch.dict(os.environ, {"MINAS_CA": ""}), \
-                mock.patch.object(mconf, "default_ca_file", return_value=None):
+        with (
+            mock.patch.dict(os.environ, {"MINAS_CA": ""}),
+            mock.patch.object(mconf, "default_ca_file", return_value=None),
+        ):
             ctx = mconf.verified_ctx()
         self.assertEqual(ctx.verify_mode, ssl.CERT_REQUIRED)
         self.assertGreaterEqual(ctx.minimum_version, ssl.TLSVersion.TLSv1_2)
 
     def test_insecure_hatch_is_explicit(self):
-        with mock.patch.dict(os.environ, {"MINAS_TLS_INSECURE": "1"}), \
-                mock.patch.object(mconf, "default_ca_file", return_value=None):
+        with (
+            mock.patch.dict(os.environ, {"MINAS_TLS_INSECURE": "1"}),
+            mock.patch.object(mconf, "default_ca_file", return_value=None),
+        ):
             ctx = mconf.verified_ctx()
         self.assertEqual(ctx.verify_mode, ssl.CERT_NONE)
 
 
 class TestEnsure(unittest.TestCase):
     def test_fresh_anchor_is_not_refetched(self):
-        with mock.patch.object(m_anchor, "anchor_path", return_value=FIXTURE), \
-                mock.patch.object(m_anchor, "pin") as pin:
+        with (
+            mock.patch.object(m_anchor, "anchor_path", return_value=FIXTURE),
+            mock.patch.object(m_anchor, "pin") as pin,
+        ):
             facts = m_anchor.ensure("192.0.2.1", 5000)
         pin.assert_not_called()
         self.assertFalse(facts["repinned"])
 
     def test_stale_anchor_is_refetched(self):
-        with mock.patch.object(m_anchor, "anchor_path", return_value=FIXTURE), \
-                mock.patch.object(m_anchor, "state") as state, \
-                mock.patch.object(m_anchor, "pin", return_value=m_anchor.state(FIXTURE)) as pin:
+        with (
+            mock.patch.object(m_anchor, "anchor_path", return_value=FIXTURE),
+            mock.patch.object(m_anchor, "state") as state,
+            mock.patch.object(m_anchor, "pin", return_value=m_anchor.state(FIXTURE)) as pin,
+        ):
             state.side_effect = [{"present": True, "days_left": 1}]
             facts = m_anchor.ensure("192.0.2.1", 5000)
         pin.assert_called_once()
         self.assertTrue(facts["repinned"])
 
     def test_failed_repin_is_reported_not_raised(self):
-        with mock.patch.object(m_anchor, "anchor_path", return_value=FIXTURE), \
-                mock.patch.object(m_anchor, "state", return_value={"present": False}), \
-                mock.patch.object(m_anchor, "pin", side_effect=OSError("unreachable")):
+        with (
+            mock.patch.object(m_anchor, "anchor_path", return_value=FIXTURE),
+            mock.patch.object(m_anchor, "state", return_value={"present": False}),
+            mock.patch.object(m_anchor, "pin", side_effect=OSError("unreachable")),
+        ):
             facts = m_anchor.ensure("192.0.2.1", 5000)
         self.assertFalse(facts["repinned"])
         self.assertIn("re-pin failed", facts["error"])

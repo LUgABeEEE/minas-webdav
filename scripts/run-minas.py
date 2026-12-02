@@ -44,8 +44,7 @@ def _prepare() -> None:
         print(f"warning: {facts['error']}", file=sys.stderr)
     elif facts.get("repinned"):
         print(
-            f"re-pinned trust anchor ({facts.get('repin_reason')}): "
-            f"{facts['cn']}, {facts['days_left']}d left",
+            f"re-pinned trust anchor ({facts.get('repin_reason')}): {facts['cn']}, {facts['days_left']}d left",
             file=sys.stderr,
         )
     if facts.get("present"):

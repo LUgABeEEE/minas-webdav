@@ -21,7 +21,8 @@ from pathlib import Path
 from unittest import mock
 
 from minas_webdav import anchor as m_anchor
-from minas_webdav import cli, client as m_client
+from minas_webdav import cli
+from minas_webdav import client as m_client
 
 FIXTURES = Path(__file__).resolve().parent / "fixtures"
 CLIENT_CERT = FIXTURES / "client-cert.example.pem"
@@ -42,9 +43,7 @@ class TestServerNameDerivation(unittest.TestCase):
 
     def test_a_client_certificate_must_not_claim_the_server_role(self):
         with self.assertRaises(ValueError):
-            m_client.server_name_from_client_cn(
-                "nas.0000000000.0123456789abcdef0123456789abcdef01234567.0"
-            )
+            m_client.server_name_from_client_cn("nas.0000000000.0123456789abcdef0123456789abcdef01234567.0")
 
     def test_cn_is_read_from_a_local_pem_without_network(self):
         self.assertEqual(m_client._cn_from_cert_file(str(CLIENT_CERT)), CLIENT_CN)
@@ -52,8 +51,10 @@ class TestServerNameDerivation(unittest.TestCase):
 
     def test_resolve_prefers_local_derivation_over_the_peer(self):
         cert = (str(CLIENT_CERT), "/nonexistent/key.pem", "/nonexistent/ca.pem")
-        with mock.patch.object(m_client, "find_certs", return_value=cert), \
-                mock.patch.object(m_client.socket, "create_connection", side_effect=AssertionError("network used")):
+        with (
+            mock.patch.object(m_client, "find_certs", return_value=cert),
+            mock.patch.object(m_client.socket, "create_connection", side_effect=AssertionError("network used")),
+        ):
             c = m_client.MinasWebDAV(ip="192.0.2.1")
             self.assertEqual(c._resolve_cn(), "nas.0000000000.0123456789abcdef0123456789abcdef01234567.0")
 
@@ -100,8 +101,7 @@ class TestCertificateRecovery(unittest.TestCase):
             raise ssl.SSLCertVerificationError("rotated")
 
         c._send = always_fail  # type: ignore[method-assign]
-        with mock.patch.dict(os.environ, {"MINAS_NO_AUTO_REPIN": "1"}), \
-                mock.patch.object(m_anchor, "pin") as pin:
+        with mock.patch.dict(os.environ, {"MINAS_NO_AUTO_REPIN": "1"}), mock.patch.object(m_anchor, "pin") as pin:
             with self.assertRaises(ssl.SSLCertVerificationError):
                 c.request("GET", "/pool0/data/x")
         pin.assert_not_called()
@@ -110,8 +110,14 @@ class TestCertificateRecovery(unittest.TestCase):
 class ReconcileClient:
     """A client whose MOVE outcome is deliberately ambiguous."""
 
-    def __init__(self, *, tmp_present_after_move: bool, move_raises: bool = False,
-                 target_existed: bool = False, old_size: int = 3):
+    def __init__(
+        self,
+        *,
+        tmp_present_after_move: bool,
+        move_raises: bool = False,
+        target_existed: bool = False,
+        old_size: int = 3,
+    ):
         self.tmp_present_after_move = tmp_present_after_move
         self.move_raises = move_raises
         self.target_existed = target_existed
@@ -158,9 +164,7 @@ class TestUncertainWrites(unittest.TestCase):
 
     def test_missing_temp_means_the_move_happened(self):
         c = ReconcileClient(tmp_present_after_move=False, move_raises=True)
-        c.propfind = lambda path, depth="0", with_mtls=True: (
-            [{"size": 11}] if path == self.remote else []
-        )
+        c.propfind = lambda path, depth="0", with_mtls=True: [{"size": 11}] if path == self.remote else []
         # After the raise, the temp is gone: reconciliation must accept the move
         # and never delete/overwrite the target.
         c.moved = True
@@ -209,9 +213,11 @@ class TestProbeDiscovery(unittest.TestCase):
 
         device = mock.Mock()
         device.username, device.password, device.server_cn = "u", "p", "nas.1.abc.0"
-        with mock.patch.dict(os.environ, {"MINAS_USER": "", "MINAS_PASS": ""}, clear=False), \
-                mock.patch("minas_webdav.client.MinasWebDAV", return_value=device), \
-                mock.patch("minas_webdav.cli.find_certs", return_value=None):
+        with (
+            mock.patch.dict(os.environ, {"MINAS_USER": "", "MINAS_PASS": ""}, clear=False),
+            mock.patch("minas_webdav.client.MinasWebDAV", return_value=device),
+            mock.patch("minas_webdav.cli.find_certs", return_value=None),
+        ):
             rc = probe.run([])
             # Asserted inside the patch: patch.dict restores the env on exit.
             self.assertEqual(os.environ.get("MINAS_USER"), "u")

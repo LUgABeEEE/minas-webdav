@@ -73,7 +73,8 @@ def state(path: Path | None = None) -> dict[str, Any]:
         facts = _decode(target)
     except Exception as exc:  # malformed or truncated PEM
         return {"present": False, "path": str(target), "error": f"{type(exc).__name__}: {exc}"}
-    now = datetime.datetime.now(datetime.UTC).replace(tzinfo=None)
+    # datetime.UTC is 3.11+; the project supports 3.10.
+    now = datetime.datetime.now(datetime.timezone.utc).replace(tzinfo=None)
     days_left = (facts["not_after"] - now).days
     facts.update(
         present=True,

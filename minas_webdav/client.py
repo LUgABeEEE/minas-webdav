@@ -19,6 +19,7 @@ from . import config as _mconf
 from .davxml import parse_multistatus
 from .paths import enc_path
 
+
 def _cfg_default(key: str, fallback: str) -> str:
     """Config-file default for a module constant, without importing order traps."""
     try:
