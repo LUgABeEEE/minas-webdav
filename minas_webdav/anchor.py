@@ -43,6 +43,10 @@ def fetch_leaf(ip: str, port: int = 5000, timeout: float = 10.0) -> bytes:
     ctx = ssl.SSLContext(ssl.PROTOCOL_TLS_CLIENT)
     ctx.check_hostname = False
     ctx.verify_mode = ssl.CERT_NONE
+    # Pin the floor here too: this context only fetches a public certificate,
+    # but an unpinned floor is an insecure protocol in CodeQL's eyes (and in
+    # practice) wherever the context is built.
+    ctx.minimum_version = ssl.TLSVersion.TLSv1_2
     with socket.create_connection((ip, port), timeout=timeout) as sock:
         with ctx.wrap_socket(sock) as ssock:  # no SNI: only the leaf matters
             return ssock.getpeercert(binary_form=True)

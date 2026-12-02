@@ -349,7 +349,7 @@ def safe_put(client: MinasWebDAV, remote: str, data: bytes, verify: str | None =
         # rename did happen, whatever the status or exception said.
         tmp_size = _remote_size(client, tmp)
         if tmp_size is None:
-            moved = 204
+            pass  # the rename happened; fall through to verification
         else:
             moved, move_err = move_once()  # one bounded retry: source is still there
             if moved not in (200, 201, 204):
