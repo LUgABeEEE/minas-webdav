@@ -49,6 +49,7 @@ DESCRIPTIONS = {
     "cp": "复制（`-f` 覆盖）",
     "find": "按名字通配查找（`--name` `--max-depth` `--files/--dirs`）",
     "tree": "打印目录树（`--max-depth`，默认 2）",
+    "anchor": "查看/重新钉住设备证书锚点（证书轮换后必跑，`--repin` 现场重钉）",
 }
 
 # `--help` is implied; the short aliases would just repeat the long form.

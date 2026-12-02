@@ -7,6 +7,70 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
 
 ## [Unreleased]
 
+## [0.4.0] - 2026-12-02
+
+Re-measured against **小米智能存储 1.0.10.237** and **DeepSeek Harness 0.2.2**.
+The device contract is unchanged, but certificate handling is not: the
+certificate that must be trusted is the device **leaf**, and it rotates with the
+official client. 0.3.x verified against `ca_chain.pem`, which OpenSSL 3 rejects,
+so `df`/`ls` failed outright on a current Windows host.
+
+### Added
+
+- **Pinned trust anchor** (`minas_webdav/anchor.py`, `<cert_home>/server-anchor.pem`).
+  `ca_chain.pem` trips OpenSSL 3 with *"Basic Constraints of CA cert not marked
+  critical"*; the pinned leaf is a trust decision that can be reasoned about and
+  re-checked. Single-certificate anchors get `X509_V_FLAG_PARTIAL_CHAIN`, which
+  is what makes verification succeed where curl already did.
+- **Device-side verification** (`minas_webdav/xxh3.py`,
+  `MinasWebDAV.device_xxh3()`): the device answers XXH3-64 for any pool file
+  (`POST /cgi-bin/luci/filemgr/xxHashsum`, polling `code 1110`), so an upload is
+  verified with one RPC instead of downloading it back. Pure standard library,
+  cross-checked against the device's own answer and against `xxhash` 4.1.0.
+- **Server identity derived locally** (`server_name_from_client_cn()`): the
+  device and its client certificate share the namespace
+  `nas.<uid>.<hash>.<role>`, where the server is role `.0`. The name now comes
+  from the certificate this machine already holds, not from the peer's
+  self-declared CN; the TLS probe remains only as a fallback.
+- **Automatic recovery from certificate rotation**: one verification failure
+  re-pins once and retries once (`MINAS_NO_AUTO_REPIN=1` opts out). A rotated
+  device certificate no longer looks like a bad password.
+- **Uncertain-write reconciliation** in `safe_put()`: a failed or timed-out
+  `MOVE` is resolved by checking whether the temp name survived — an absent temp
+  name means the rename happened, and only a surviving temp name justifies the
+  `DELETE` + `PUT` fallback. Never overwrite the target on a guess.
+- `anchor` subcommand: `--json` for agents, `--repin` to re-fetch and pin.
+  Exits `3` when the anchor is missing or expired.
+- `scripts/repin-anchor.py`: cross-platform re-pin (used by the CLI, the proxy
+  wrapper and the DSH plugin), no Windows-only paths.
+- `scripts/run-minas.py`: cross-platform launcher that re-pins when the anchor is
+  missing or within 3 days of expiry, then delegates to `python -m minas_webdav`.
+- `tests/test_anchor.py`, `tests/test_recovery.py`, `tests/test_xxh3.py` and two
+  throwaway X.509 fixtures: anchor state/precedence/partial-chain, derivation and
+  refusal of unexpected CNs, one-shot recovery, uncertain-write reconciliation,
+  and XXH3 vectors for every input-size class.
+
+### Changed
+
+- **TLS verification is on by default**, and hostname checking is enabled — the
+  device CN passed as SNI *is* the identity being pinned, so the check is real
+  rather than decorative. `MINAS_TLS_INSECURE=1` remains the explicit
+  diagnostics hatch instead of a silent fallback.
+- `DEFAULT_HOST` is `192.168.1.103`, and the module defaults now come from
+  `minas_config.json` rather than a hard-coded IP in `client.py`.
+- The device CN documented everywhere is the **server** CN (`nas.<uid>.<hash>.0`);
+  the client certificate's CN ends differently and must never be used as `Host`.
+- `skill/SKILL.md` drives the CLI through `scripts/run-minas.py`, documents the
+  `anchor` command, the certificate-rotation workflow and DSH 0.2.2 skill paths.
+- `docs/ENVIRONMENT.md` re-measured: client 1.0.10.237, DSH 0.2.2, Python 3.13.9,
+  and the observed certificate lifetimes.
+
+### Fixed
+
+- `df` / credential discovery failed with `WinError 10061` on a current client:
+  the 443 handshake failed verification, so discovery fell through to the
+  (absent) local tunnel. The anchor fix above restores it.
+
 ## [0.3.7] - 2026-11-05
 
 ### Fixed
