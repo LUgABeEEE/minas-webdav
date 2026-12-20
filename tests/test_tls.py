@@ -130,6 +130,7 @@ class _TlsEchoServer:
                 try:
                     conn.close()
                 except OSError:
+                    # The failed TLS handshake may already have closed the socket.
                     pass
 
     def close(self) -> None:
@@ -137,6 +138,7 @@ class _TlsEchoServer:
         try:
             self._sock.close()
         except OSError:
+            # Already closed by an earlier cleanup call; nothing left to do.
             pass
 
 
@@ -175,6 +177,7 @@ class TestTrustFailClosed(unittest.TestCase):
             try:
                 sock.close()
             except OSError:
+                # The TLS wrapper may have closed the underlying socket already.
                 pass
 
     def test_matching_anchor_and_hostname_succeeds(self):
