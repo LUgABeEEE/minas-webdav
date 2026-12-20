@@ -1,6 +1,6 @@
 [project]
 name = "minas-webdav"
-version = "0.4.0"
+version = "0.5.0"
 description = "Xiaomi Smart Storage (MINAS) WebDAV control toolkit: CLI, probe, local proxy"
 license = { text = "Apache-2.0" }
 requires-python = ">=3.10"
@@ -30,7 +30,7 @@ Issues = "https://github.com/LUgABeEEE/minas-webdav/issues"
 
 [project.optional-dependencies]
 mcp = ["mcp>=2,<3"]
-dev = ["pytest>=7,<9", "ruff>=0.6,<0.15"]
+dev = ["pytest>=7,<9", "ruff>=0.6,<0.15", "cryptography>=42"]
 # POSIX: derive the device CN without the Windows-only `certutil` fallback.
 posix = ["cryptography>=42"]
 

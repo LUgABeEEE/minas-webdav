@@ -7,6 +7,37 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
 
 ## [Unreleased]
 
+## [0.5.0] - 2026-12-20
+
+### Changed
+
+- **MCP tool annotations now declare the worst-case effect.** `nas_get`,
+  `nas_put`, `nas_cp` and `nas_mv` carry `destructiveHint=true`: the allowed
+  arguments can overwrite an existing local or remote file (`nas_put`'s safe
+  PUT may delete the previous target; `nas_mv` with `force=true` overwrites
+  `dst`). The `nas_get`/`nas_put` descriptions now state the local-filesystem
+  authority too (writing/overwriting a caller-selected local path, reading a
+  caller-selected local file). `nas_probe` is no longer marked read-only — it
+  writes unique temp paths under `/pool0/data` and cleans them up
+  (`destructiveHint=false`). `tests/test_mcp.py` pins all 14 tools'
+  annotations.
+- **TLS verification can no longer silently fall back to an unverified
+  context.** `client_ctx()`, `MinasWebDAV._make_ctx()` and the fallback CN
+  probe previously returned `unverified_ctx()` whenever the mTLS certificate
+  trio was missing. They now verify the device against the pinned anchor (or
+  the system store when no anchor is configured) and fail closed on a
+  missing, rotated or mismatched certificate; hostname checking stays on.
+  `MINAS_TLS_INSECURE=1` remains the explicit diagnostics hatch, only when no
+  anchor is configured.
+
+### Added
+
+- Negative trust tests (`tests/test_tls.py`): a throwaway self-signed TLS
+  server generated at test time proves that a wrong anchor, a missing anchor
+  and a hostname mismatch are rejected, while the matching pinned anchor and
+  device CN succeed. No private key is stored in the repository.
+- `cryptography>=42` as a dev dependency (tests only).
+
 ## [0.4.0] - 2026-12-02
 
 Re-measured against **小米智能存储 1.0.10.237** and **DeepSeek Harness 0.2.2**.

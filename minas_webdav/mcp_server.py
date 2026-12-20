@@ -79,9 +79,16 @@ def _fail(err: Exception) -> dict[str, Any]:
 
 
 READ = ToolAnnotations(readOnlyHint=True, destructiveHint=False, idempotentHint=True, openWorldHint=True)
+# Additive / metadata-only writes: nothing that already exists is destroyed.
 WRITE = ToolAnnotations(readOnlyHint=False, destructiveHint=False, idempotentHint=True, openWorldHint=True)
+# Writes that may overwrite an existing local or remote file: nas_get, nas_put, nas_cp.
+OVERWRITE = ToolAnnotations(readOnlyHint=False, destructiveHint=True, idempotentHint=True, openWorldHint=True)
+# Moves that may overwrite the destination when force=True and remove the source name: nas_mv.
+MOVE = ToolAnnotations(readOnlyHint=False, destructiveHint=True, idempotentHint=False, openWorldHint=True)
 DESTRUCTIVE = ToolAnnotations(readOnlyHint=False, destructiveHint=True, idempotentHint=False, openWorldHint=True)
-NONIDEM = ToolAnnotations(readOnlyHint=False, destructiveHint=False, idempotentHint=False, openWorldHint=True)
+# nas_probe writes a unique temp path and removes it: not read-only, but it never
+# touches existing user data.
+PROBE = ToolAnnotations(readOnlyHint=False, destructiveHint=False, idempotentHint=False, openWorldHint=True)
 
 
 @mcp.tool(annotations=READ)
@@ -244,9 +251,13 @@ def nas_cat(path: str, max_bytes: int = MAX_CAT_BYTES) -> dict[str, Any]:
     return _ok(path=p, bytes=len(data), truncated=truncated, text=data[:max_bytes].decode("utf-8", "replace"))
 
 
-@mcp.tool(annotations=WRITE)
+@mcp.tool(annotations=OVERWRITE)
 def nas_get(remote: str, local: str) -> dict[str, Any]:
-    """Download one file to a local path. Max 32MB per call; larger files via the CLI."""
+    """Download one file to a local path, creating parent dirs and overwriting an existing local file.
+
+    Reads the remote file from /pool0/data and writes the caller-selected local
+    path on this machine. Max 32MB per call; larger files via the CLI.
+    """
     from pathlib import Path
 
     p = _safe_path(remote)
@@ -282,9 +293,14 @@ def nas_get(remote: str, local: str) -> dict[str, Any]:
     return _ok(path=p, local=str(dest), bytes=len(data))
 
 
-@mcp.tool(annotations=WRITE)
+@mcp.tool(annotations=OVERWRITE)
 def nas_put(local: str, remote: str) -> dict[str, Any]:
-    """Upload one local file to /pool0/data/... (creates/overwrites). Max 32MB per call; larger via CLI."""
+    """Upload one local file to /pool0/data/..., overwriting an existing remote file.
+
+    Reads the caller-selected local path on this machine and may replace/delete a
+    temp upload name and the previous target during the safe PUT. Max 32MB per
+    call; larger via CLI.
+    """
     from pathlib import Path
 
     src = Path(local)
@@ -338,9 +354,13 @@ def nas_mkdir(path: str) -> dict[str, Any]:
     return _ok(path=p)
 
 
-@mcp.tool(annotations=NONIDEM)
+@mcp.tool(annotations=MOVE)
 def nas_mv(src: str, dst: str, force: bool = False) -> dict[str, Any]:
-    """Move/rename within /pool0/data (Destination is percent-encoded by the server wrapper). Not idempotent."""
+    """Move/rename within /pool0/data (Destination is percent-encoded by the server wrapper).
+
+    Not idempotent: the source name disappears. force=True may overwrite an
+    existing destination.
+    """
     s, d = _safe_path(src), _safe_path(dst)
     try:
         status, _, body = _client().request(
@@ -356,9 +376,9 @@ def nas_mv(src: str, dst: str, force: bool = False) -> dict[str, Any]:
     return _ok(src=s, dst=d)
 
 
-@mcp.tool(annotations=WRITE)
+@mcp.tool(annotations=OVERWRITE)
 def nas_cp(src: str, dst: str, force: bool = False) -> dict[str, Any]:
-    """Copy within /pool0/data. Idempotent when force=True (overwrites dst)."""
+    """Copy within /pool0/data. force=True may overwrite an existing destination."""
     s, d = _safe_path(src), _safe_path(dst)
     try:
         status, _, body = _client().request(
@@ -405,11 +425,12 @@ def nas_rm(path: str, recursive: bool = False, confirm: bool = False) -> dict[st
     return _ok(path=p, recursive=recursive, status=status)
 
 
-@mcp.tool(annotations=READ)
+@mcp.tool(annotations=PROBE)
 def nas_probe() -> dict[str, Any]:
     """Run the WebDAV capability probe.
 
-    Creates unique temp paths under /pool0/data and cleans up. Self-check after setup.
+    Writes unique temp paths under /pool0/data and cleans up (not read-only).
+    Self-check after setup.
     """
     from . import probe as probe_mod
 
