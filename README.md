@@ -1,6 +1,6 @@
 # minas-webdav
 
-[![PyPI](https://img.shields.io/pypi/v/minas-webdav.svg)](https://pypi.org/project/minas-webdav/) [![CI](https://github.com/LUgABeEEE/minas-webdav/actions/workflows/ci.yml/badge.svg)](https://github.com/LUgABeEEE/minas-webdav/actions/workflows/ci.yml) [![License](https://img.shields.io/badge/license-Apache--2.0-blue.svg)](LICENSE)
+[![PyPI](https://img.shields.io/pypi/v/minas-webdav.svg)](https://pypi.org/project/minas-webdav/) [![CI](https://github.com/LUgABeEEE/minas-webdav/actions/workflows/ci.yml/badge.svg)](https://github.com/LUgABeEEE/minas-webdav/actions/workflows/ci.yml) [![License](https://img.shields.io/badge/license-Apache--2.0-blue.svg)](LICENSE) [![LUgABeEEE/minas-webdav MCP server](https://glama.ai/mcp/servers/LUgABeEEE/minas-webdav/badges/score.svg)](https://glama.ai/mcp/servers/LUgABeEEE/minas-webdav)
 
 小米智能存储（Xiaomi Smart Storage / MINAS）**WebDAV 控制工具箱**——不挂盘、不依赖 Samba，直接通过设备的 HTTPS WebDAV 端点（`:5000`）控制整个 `/pool0/data` 存储池。
 
@@ -85,7 +85,9 @@ python -m minas_webdav anchor           # 看状态（--json 给 agent，--repin
 ```
 
 - 锚点文件：`<证书目录>/server-anchor.pem`（0600）
-- 缺锚点时不会静默降级：连接会以证书错误失败，并用 `MINAS_TLS_INSECURE=1` 作为显式诊断开关
+- 缺锚点或证书三件套时都不会静默降级：`client_ctx()` / `_make_ctx()` / CN 探测一律走
+  `verified_ctx()`（没有锚点就用系统信任库），连接以证书错误失败；`MINAS_TLS_INSECURE=1`
+  是**仅在未配置锚点时可显式开启**的诊断开关（0.5.0 起已移除无证书时的 unverified 回落）
 - 单证书锚点需要 `X509_V_FLAG_PARTIAL_CHAIN`（`client_ctx()` 已处理）；主机名校验保持开启
 - **换发后自动恢复**：一次连接因证书校验失败时，客户端会重钉一次并重试一次
   （`MINAS_NO_AUTO_REPIN=1` 可关掉这个行为）
@@ -284,6 +286,12 @@ tests/         # 离线单测：paths / safe_put / commands / mcp / 文档副本
 |---|---|---|
 | **Skill** | 仓库 `skill/` → 拷到 `~/.dsh/skills/minas-webdav/`（DSH）或 `~/.config/mimocode/skills/minas-webdav/`（MiMoCode） | SKILL.md 触发 + 调本 CLI；全局可用 |
 | **MCP** | `mcp_server.py` + 宿主注册 `minas-webdav` | 14 个 `nas_*` 工具（stdio）；`nas_rm` 递归必须 `confirm=true` |
+
+MCP 工具注解按**最坏情况**声明：`nas_get` / `nas_put` / `nas_cp` / `nas_mv` / `nas_rm`
+带 `destructiveHint=true`（存在覆盖已有文件或删名/删除的路径）；`nas_get` 会创建并覆盖
+调用方指定的**本机**路径，`nas_put` 会读取调用方指定的**本机**文件，两者的权限面都同时
+包含本机文件系统与 NAS `/pool0/data`。`nas_mkdir` 为增量写入（非破坏）；`nas_probe` 会写
+唯一临时路径并清理，因此不是 readOnly（`destructiveHint=false`、`idempotentHint=false`）。
 
 ### 装 Skill
 

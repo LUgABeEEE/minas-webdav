@@ -156,13 +156,13 @@ python -m minas_webdav proxy   # 本机 8899 反向代理（挂 N 盘）
 | `nas_du` | `path, max_depth=2` | `{name,bytes,files}[]` | readOnly |
 | `nas_df` | — | 池容量 JSON | readOnly |
 | `nas_cat` | `path, max_bytes=65536` | 文本（超限截断+提示） | readOnly |
-| `nas_get` | `remote, local` | 保存路径+字节数 | 非只读，幂等 |
-| `nas_put` | `local, remote` | 上传结果 | 非只读，幂等（覆盖） |
-| `nas_mkdir` | `path` | 结果 | 非只读，幂等 |
-| `nas_mv` | `src, dst, force=false` | 结果 | 非只读，**非幂等** |
-| `nas_cp` | `src, dst, force=false` | 结果 | 非只读，幂等（覆盖） |
-| `nas_rm` | `path, recursive=false, **confirm**` | 结果 | **destructive** |
-| `nas_probe` | — | 能力探测摘要 | readOnly（写测试用唯一路径） |
+| `nas_get` | `remote, local` | 保存路径+字节数 | 非只读，**destructive**（写/覆盖本机路径），幂等 |
+| `nas_put` | `local, remote` | 上传结果 | 非只读，**destructive**（覆盖远端；读取本机文件），幂等 |
+| `nas_mkdir` | `path` | 结果 | 非只读（增量），幂等 |
+| `nas_mv` | `src, dst, force=false` | 结果 | 非只读，**destructive**（force 覆盖 dst；源名消失），**非幂等** |
+| `nas_cp` | `src, dst, force=false` | 结果 | 非只读，**destructive**（force 覆盖 dst），幂等 |
+| `nas_rm` | `path, recursive=false, **confirm**` | 结果 | 非只读，**destructive**，非幂等 |
+| `nas_probe` | — | 能力探测摘要 | 非只读（写唯一临时路径后清理），非幂等 |
 
 设计要点：
 
@@ -170,6 +170,7 @@ python -m minas_webdav proxy   # 本机 8899 反向代理（挂 N 盘）
 - **大目录**：`nas_ls` 带 `limit`（默认 500）+ `truncated` 标记，防单次响应撑爆上下文（WebDAV 无 offset 分页，截断即可，续查用 `nas_find`/更深层路径）。
 - **输出**：一律 JSON `structuredContent`；错误返回可执行的建议（"凭据缺失 → 检查 %LOCALAPPDATA%\minasCred\credentials.env"），不用裸异常串。
 - **`nas_get`/`nas_put`**：描述中注明"大文件建议仍走 CLI 或代理挂载"，MCP 传大 blob 不划算（默认单次上限如 32MB，超出报错指路）。
+- **注解按最坏情况**：`nas_get`/`nas_put`/`nas_cp`/`nas_mv` 的允许参数可以覆盖已有文件，`destructiveHint` 必须为 `true`；`nas_get`/`nas_put` 的本机文件系统权限面写进 description。`tests/test_mcp.py` 固定全部 14 个工具的三项注解。
 
 ### 6.3 注册（`~/.config/mimocode/mimocode.jsonc` 的 `mcp` 段）
 

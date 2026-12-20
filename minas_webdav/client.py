@@ -162,16 +162,28 @@ def client_ctx() -> ssl.SSLContext:
 
     Verification targets the pinned anchor (:func:`config.default_ca_file`), so
     the server certificate is checked against the device we expect rather than
-    accepted blindly.
+    accepted blindly. A missing certificate trio does **not** downgrade to an
+    unverified context: verification stays on (the system store is the fallback
+    when no anchor is configured) and the connection fails closed.
     """
     certs = find_certs()
+    ctx = _mconf.verified_ctx()
     if certs:
         cert, key, _ca = certs
-        ctx = _mconf.verified_ctx()
         ctx.load_cert_chain(certfile=cert, keyfile=key)
+    return _require_verified_hostname(ctx)
+
+
+def _require_verified_hostname(ctx: ssl.SSLContext) -> ssl.SSLContext:
+    """Enable hostname checking whenever certificate verification is on.
+
+    ``MINAS_TLS_INSECURE=1`` (no anchor configured) yields ``CERT_NONE``, where
+    Python rejects ``check_hostname=True``; every other context must check the
+    name against the device CN.
+    """
+    if ctx.verify_mode != ssl.CERT_NONE:
         ctx.check_hostname = True
-        return ctx
-    return _mconf.unverified_ctx()
+    return ctx
 
 
 class MinasWebDAV:
@@ -188,14 +200,15 @@ class MinasWebDAV:
         self._connected = False
 
     def _make_ctx(self, with_mtls: bool) -> ssl.SSLContext:
+        """TLS context for one request. Verification is never disabled here:
+        without a certificate trio the device is still verified (system store /
+        anchor) and the connection fails closed on a mismatch."""
+        ctx = _mconf.verified_ctx()
         certs = find_certs()
         if with_mtls and certs:
             cert, key, _ca = certs
-            ctx = _mconf.verified_ctx()
             ctx.load_cert_chain(certfile=cert, keyfile=key)
-            ctx.check_hostname = True
-            return ctx
-        return _mconf.unverified_ctx()
+        return _require_verified_hostname(ctx)
 
     def _resolve_cn(self) -> str:
         if self.server_cn:
@@ -213,8 +226,13 @@ class MinasWebDAV:
             except ValueError:
                 pass  # unusual namespace: fall through to the TLS probe
 
-        # 2) Probe the peer and read its certificate CN. Used only as a fallback.
-        ctx = _mconf.unverified_ctx()
+        # 2) Read the CN from the peer certificate only after verifying it against
+        #    the pinned anchor (system store when none — fails closed). Hostname
+        #    checking waits until we know which name to expect; the verified
+        #    certificate is the identity source.
+        ctx = _mconf.verified_ctx()
+        if ctx.verify_mode != ssl.CERT_NONE:
+            ctx.check_hostname = False
         sock = socket.create_connection((self.ip, 443 if self.port == 5000 else self.port), timeout=8)
         try:
             ssock = ctx.wrap_socket(sock, server_hostname="x")
@@ -255,7 +273,7 @@ class MinasWebDAV:
         def attempt(host: str, port: int) -> dict[str, Any]:
             ctx = _mconf.verified_ctx()
             ctx.load_cert_chain(certfile=cert, keyfile=key)
-            ctx.check_hostname = True
+            _require_verified_hostname(ctx)
             conn = http.client.HTTPSConnection(host, port, context=ctx, timeout=10)
             sock = socket.create_connection((host, port), timeout=10)
             try:
@@ -382,7 +400,7 @@ class MinasWebDAV:
         body = json.dumps(payload or {}).encode()
         ctx = _mconf.verified_ctx()
         ctx.load_cert_chain(certfile=cert, keyfile=key)
-        ctx.check_hostname = True
+        _require_verified_hostname(ctx)
         conn = http.client.HTTPSConnection(self.ip, 443, context=ctx, timeout=timeout)
         sock = socket.create_connection((self.ip, 443), timeout=timeout)
         try:

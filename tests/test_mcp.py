@@ -32,6 +32,28 @@ EXPECTED_TOOLS = {
     "nas_probe",
 }
 
+# (readOnlyHint, destructiveHint, idempotentHint) — the worst-case effect of each
+# tool's allowed arguments. nas_get/nas_put/nas_cp may overwrite an existing
+# local or remote file and nas_mv may overwrite dst with force=True, so their
+# destructiveHint must be true; nas_probe writes a unique temp path and is not
+# read-only.
+EXPECTED_ANNOTATIONS = {
+    "nas_ls": (True, False, True),
+    "nas_stat": (True, False, True),
+    "nas_tree": (True, False, True),
+    "nas_find": (True, False, True),
+    "nas_du": (True, False, True),
+    "nas_df": (True, False, True),
+    "nas_cat": (True, False, True),
+    "nas_get": (False, True, True),
+    "nas_put": (False, True, True),
+    "nas_mkdir": (False, False, True),
+    "nas_mv": (False, True, False),
+    "nas_cp": (False, True, True),
+    "nas_rm": (False, True, False),
+    "nas_probe": (False, False, False),
+}
+
 
 @unittest.skipUnless(HAS_MCP, "optional 'mcp' extra is not installed")
 class TestToolCatalogue(unittest.TestCase):
@@ -60,6 +82,22 @@ class TestToolCatalogue(unittest.TestCase):
         self.assertIsNotNone(schema)
         self.assertIn("recursive", schema.get("properties", {}))
         self.assertIn("confirm", schema.get("properties", {}))
+
+    def test_annotations_declare_the_worst_case_effect(self):
+        for tool in self.tools:
+            with self.subTest(tool=tool.name):
+                ann = tool.annotations
+                self.assertIsNotNone(ann, f"{tool.name} has no annotations")
+                got = (
+                    getattr(ann, "read_only_hint", None),
+                    getattr(ann, "destructive_hint", None),
+                    getattr(ann, "idempotent_hint", None),
+                )
+                self.assertEqual(
+                    got,
+                    EXPECTED_ANNOTATIONS[tool.name],
+                    f"{tool.name}: (readOnly, destructive, idempotent) must follow worst-case authority",
+                )
 
 
 if __name__ == "__main__":
