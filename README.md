@@ -53,7 +53,7 @@ pip install "minas-webdav[mcp]"      # 需要 MCP server 时加 extra
 1. NAS 与本机同一局域网（默认 `192.168.1.103:5000`）
 2. 官方客户端已登录过，拿到 mTLS 证书三件套（`*_cert.pem` / `*_private_key.pem` / `ca_chain.pem`，**必须同目录**）
    —— 设备证书**约 18 天轮换一次**，而且**不能手动刷新**：只有官方客户端会换发新的三件套；
-   换发后本机的**信任锚点**要重钉一次（`python scripts/repin-anchor.py`，见下）
+   换发后本机的**信任锚点**要重钉一次（已安装包用 `minas-webdav anchor --repin`；源码 checkout 用 `python scripts/repin-anchor.py`，见下）
 3. 凭据一般不用手工准备（设备经 mTLS 下发）；需要固定账密时才放 `credentials.env`，且在**仓库外**
 
 证书目录与凭据文件的默认位置**按平台自动选择**（可用 `MINAS_CERT_HOME` / `MINAS_CRED_FILE` 覆盖）：
@@ -80,14 +80,20 @@ MINAS_PASS=...
 **钉成锚点**，默认校验是**开**的：
 
 ```bash
-python scripts/repin-anchor.py          # 首次 / 客户端换发证书后：重钉
-python -m minas_webdav anchor           # 看状态（--json 给 agent，--repin 现场重钉）
+# 已安装包（pip / pipx；任意目录）
+minas-webdav anchor --repin              # 首次 / 客户端换发证书后：重钉
+minas-webdav anchor --json               # 看状态（--json 给 agent；等价入口 python -m minas_webdav anchor）
+
+# 仅源码 checkout（从 v0.5.0 仓库根目录运行；wheel / pipx 安装不包含 scripts/）
+python scripts/repin-anchor.py
 ```
 
 - 锚点文件：`<证书目录>/server-anchor.pem`（0600）
 - 缺锚点或证书三件套时都不会静默降级：`client_ctx()` / `_make_ctx()` / CN 探测一律走
-  `verified_ctx()`（没有锚点就用系统信任库），连接以证书错误失败；`MINAS_TLS_INSECURE=1`
-  是**仅在未配置锚点时可显式开启**的诊断开关（0.5.0 起已移除无证书时的 unverified 回落）
+  `verified_ctx()`。找到锚点（`MINAS_CA` / 配置 `ca_file` / `<证书目录>/server-anchor.pem` 等）时按锚点校验；
+  完全没有锚点时退回**系统信任库**做默认校验（不会自动关闭校验；设备自签/私有 CA 证书通常不在系统信任库中，
+  因而常见结果是证书校验失败），并非「缺锚点一律无条件报错」。`MINAS_TLS_INSECURE=1` 是**仅在未找到任何锚点时**
+  可显式开启的诊断开关（0.5.0 起已移除无证书时的 unverified 回落）
 - 单证书锚点需要 `X509_V_FLAG_PARTIAL_CHAIN`（`client_ctx()` 已处理）；主机名校验保持开启
 - **换发后自动恢复**：一次连接因证书校验失败时，客户端会重钉一次并重试一次
   （`MINAS_NO_AUTO_REPIN=1` 可关掉这个行为）
@@ -97,7 +103,7 @@ python -m minas_webdav anchor           # 看状态（--json 给 agent，--repin
 ## 快速开始
 
 推荐用仓库自带的包装脚本：它会先确认信任锚点是最新的，再把参数原样交给 CLI。
-直接 `python -m minas_webdav` 也能用，只是证书轮换后要自己先 `repin-anchor`。
+直接 `python -m minas_webdav` 也能用，只是证书轮换后要自己先 `anchor --repin`。
 
 ```bash
 # 列目录（JSON 输出适合 agent）
